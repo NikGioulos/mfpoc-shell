@@ -14,6 +14,8 @@ export type MfeEntry = {
     path: string
     entry: string
     module: string
+    /** If set, the user must have this permission to see/access this MFE. */
+    requiredPermission?: string
 }
 
 export type MfeManifest = {
