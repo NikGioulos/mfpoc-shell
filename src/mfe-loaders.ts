@@ -1,4 +1,4 @@
-import type { ComponentType } from 'react'
+import { lazy, type ComponentType, type LazyExoticComponent } from 'react'
 import type { MfeProps } from 'mfe-contract'
 
 type Loader = () => Promise<{ default: ComponentType<MfeProps> }>
@@ -13,3 +13,13 @@ export const loaders: Record<string, Loader> = {
     'orders/OrdersApp': () => import('orders/OrdersApp'),
     'billing/BillingApp': () => import('billing/BillingApp'),
 }
+
+/**
+ * Pre-created lazy components, one per MFE. Defined at module scope so each
+ * component has a stable identity — creating these inside a render would
+ * remount the subtree on every memo invalidation.
+ */
+export const lazyMfes: Record<string, LazyExoticComponent<ComponentType<MfeProps>>> =
+    Object.fromEntries(
+        Object.entries(loaders).map(([key, load]) => [key, lazy(load)]),
+    )
