@@ -25,7 +25,7 @@ export default function App({ manifest }: Props) {
                                     path={`${m.path}/*`}
                                     element={
                                         <RequirePermission permission={m.requiredPermission}>
-                                            <MfeHost module={m.module} basePath={m.path} />
+                                            <MfeHost mfe={m} />
                                         </RequirePermission>
                                     }
                                 />
