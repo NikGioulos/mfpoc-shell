@@ -1,0 +1,25 @@
+{
+  "mfes": [
+    {
+      "key": "customers",
+      "label": "Customers",
+      "path": "/customers",
+      "entry": "http://localhost:5001/remoteEntry.js",
+      "module": "customers/CustomersApp"
+    },
+    {
+      "key": "orders",
+      "label": "Orders",
+      "path": "/orders",
+      "entry": "http://localhost:5002/remoteEntry.js",
+      "module": "orders/OrdersApp"
+    },
+    {
+      "key": "billing",
+      "label": "Billing",
+      "path": "/billing",
+      "entry": "http://localhost:5003/remoteEntry.js",
+      "module": "billing/BillingApp"
+    }
+  ]
+}

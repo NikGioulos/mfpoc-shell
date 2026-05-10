@@ -3,17 +3,21 @@ import Header from './components/Header'
 import Nav from './components/Nav'
 import MfeHost from './components/MfeHost'
 import { AppProvider } from './context/AppContext'
-import { mfes } from './mfe.config'
+import type { MfeManifest } from './mfe.config'
 
-export default function App() {
+type Props = {
+    manifest: MfeManifest
+}
+
+export default function App({ manifest }: Props) {
     return (
         <AppProvider>
             <BrowserRouter>
                 <Header />
-                <Nav />
+                <Nav mfes={manifest.mfes} />
 
                 <Routes>
-                    {mfes.map(m => (
+                    {manifest.mfes.map(m => (
                         <Route
                             key={m.key}
                             path={`${m.path}/*`}

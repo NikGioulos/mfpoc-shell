@@ -1,25 +1,14 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { federation } from '@module-federation/vite'
-import { mfes } from './src/mfe.config'
-
-const remotes = Object.fromEntries(
-  mfes.map(m => [
-    m.key,
-    {
-      type: 'module' as const,
-      name: m.key,
-      entry: m.remoteUrl,
-    },
-  ]),
-)
 
 export default defineConfig({
   plugins: [
     react(),
     federation({
       name: 'shell',
-      remotes,
+      // Remotes are registered at runtime from /mfe-manifest.json — see src/main.tsx.
+      remotes: {},
       dts: false,
       shared: {
         react: { singleton: true, requiredVersion: '^19.0.0' },
