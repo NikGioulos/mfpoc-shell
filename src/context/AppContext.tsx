@@ -1,11 +1,6 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { ShellUser } from 'mfe-contract'
-
-type AppContextValue = {
-    user: ShellUser
-}
-
-const AppContext = createContext<AppContextValue | null>(null)
+import { AppContext } from './useAppContext'
 
 export const AppProvider = ({ children }: { children: ReactNode }) => {
     const [user] = useState<ShellUser>({
@@ -19,10 +14,4 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
             {children}
         </AppContext.Provider>
     )
-}
-
-export const useAppContext = (): AppContextValue => {
-    const ctx = useContext(AppContext)
-    if (!ctx) throw new Error('useAppContext must be used within AppProvider')
-    return ctx
 }

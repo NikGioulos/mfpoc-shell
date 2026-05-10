@@ -1,6 +1,6 @@
 import { Suspense } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { useAppContext } from '../context/AppContext'
+import { useAppContext } from '../context/useAppContext'
 import { lazyMfes } from '../mfe-loaders'
 import ErrorBoundary from './ErrorBoundary'
 import type { MfeProps } from 'mfe-contract'
