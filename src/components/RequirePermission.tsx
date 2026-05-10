@@ -1,18 +1,11 @@
 import type { ReactNode } from 'react'
 import { useAppContext } from '../context/useAppContext'
+import { hasPermission } from '../permissions'
 
 type Props = {
     /** When undefined the route is public. */
     permission: string | undefined
     children: ReactNode
-}
-
-export function hasPermission(
-    permissions: readonly string[],
-    permission: string | undefined,
-): boolean {
-    if (!permission) return true
-    return permissions.includes(permission)
 }
 
 export default function RequirePermission({ permission, children }: Props) {

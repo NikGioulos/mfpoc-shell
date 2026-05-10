@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom'
 import { useAppContext } from '../context/useAppContext'
-import { hasPermission } from './RequirePermission'
+import { hasPermission } from '../permissions'
 import type { MfeEntry } from '../mfe.config'
 
 type Props = {

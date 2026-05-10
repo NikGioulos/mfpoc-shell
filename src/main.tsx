@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { registerRemotes } from '@module-federation/runtime'
 import './index.css'
 import App from './App.tsx'
+import { registerMfeLazy } from './mfe-loaders'
 import type { MfeManifest } from './mfe.config'
 
 /*
@@ -32,6 +33,9 @@ registerRemotes(
     })),
     { force: true },
 )
+
+// Pre-create one React.lazy per MFE so MfeHost's render is a pure cache lookup.
+manifest.mfes.forEach(m => registerMfeLazy(m.module))
 
 createRoot(document.getElementById('root')!).render(
     <StrictMode>

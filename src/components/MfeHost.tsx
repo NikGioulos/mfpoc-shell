@@ -31,6 +31,12 @@ export default function MfeHost({ mfe }: Props) {
             onRetry={retry}
         >
             <Suspense fallback={<div>Loading {mfe.label}…</div>}>
+                {/*
+                  Lazy is a pure cache lookup from getLazyMfe — the React.lazy
+                  was actually created at startup in main.tsx via registerMfeLazy.
+                  The lint rule can't trace that across function boundaries.
+                */}
+                {/* eslint-disable-next-line react-hooks/static-components */}
                 <Lazy {...props} />
             </Suspense>
         </ErrorBoundary>
