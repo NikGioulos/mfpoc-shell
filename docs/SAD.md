@@ -17,12 +17,15 @@ describes how the pieces fit together, why each choice was made, and
 what the boundaries are.
 
 In scope: shell, MFE contract, federation wiring, permission model,
-offline resilience, runtime configuration, test strategy.
+mandator-based session scoping, offline resilience, runtime
+configuration, per-MFE service clients, cross-MFE navigation, test
+strategy.
 
 Out of scope: business logic of individual MFEs; CI/CD pipelines;
 authentication source (the shell consumes a logged-in user but does
 not authenticate); the optional config backend (its contract is
-specified but the implementation is deferred).
+specified but the implementation is deferred); real backends for the
+per-MFE service clients (today they are in-memory stubs).
 
 ## 2. System context
 
@@ -47,19 +50,27 @@ specified but the implementation is deferred).
                   │ mfe-customers│    │  mfe-orders  │      │  mfe-billing │
                   │    :5001     │    │    :5002     │      │    :5003     │
                   └──────────────┘    └──────────────┘      └──────────────┘
+                          │                   │                      │
+                          ▼                   ▼                      ▼
+                  ┌──────────────────────────────────────────────────────┐
+                  │  Backend services (customer-svc, order-svc, ...)     │
+                  │  — each MFE has its own client, no MFE-to-MFE calls  │
+                  └──────────────────────────────────────────────────────┘
 ```
 
 The shell is the only entry point a user visits. Every visible UI region
-(except header + sidebar) is rendered by an MFE loaded via federation
-at runtime. MFEs do not know about each other; only the shell knows
-about all of them, and only via a manifest fetched at startup.
+(except the header and the sidebar) is rendered by an MFE loaded via
+federation at runtime. MFEs do not know about each other; only the shell
+knows about all of them, and only via a manifest fetched at startup.
+The shell also owns session-wide state (logged-in user, selected
+mandator) and passes it to each MFE on render.
 
 ## 3. Repository layout
 
 | Repo | Role | Port (local) |
 |---|---|---|
-| `shell` | Host app. Routing, header, nav, shared context, runtime federation. | 5000 |
-| `mfe-contract` | TypeScript types only. The platform contract (`MfeProps`, `ShellUser`). | — |
+| `shell` | Host app. Routing, header, nav, shared session context (user + mandator), runtime federation. | 5000 |
+| `mfe-contract` | TypeScript types only. The platform contract (`MfeProps`, `ShellUser`, `Mandator`). | — |
 | `mfe-customers` | Customers MFE. Exposes `./CustomersApp`. | 5001 |
 | `mfe-orders` | Orders MFE. Exposes `./OrdersApp`. | 5002 |
 | `mfe-billing` | Billing MFE. Exposes `./BillingApp`. | 5003 |
@@ -167,7 +178,7 @@ next attempt.
 3. The remote registration itself → `registerRemotes(...)` with
    `force: true`, which clears `host.moduleCache` via `removeRemote`.
 4. The browser's dynamic-import cache → append a `_mf_retry=<ts>`
-   query param so the URL is "new" each retry.
+   query param so the next import() is a "new" URL.
 
 All four are required. Skipping any of them makes Retry a no-op.
 
@@ -178,6 +189,49 @@ All four are required. Skipping any of them makes Retry a no-op.
 its own copy of React, the elements produced by one would not be
 recognized by another, and hooks would mismatch. With it, there is
 exactly one React, one router, one component tree.
+
+### 4.8 Mandator as session-wide shell state, not URL parameter
+
+The "Client Advisor" role works in one *mandator* (a market/region
+identifier — `001` Switzerland, `047` Taiwan, `122` Japan) at a time.
+Every MFE filters its data by the active mandator.
+
+The mandator lives in the shell's context (not the URL) because:
+
+- It applies to **every** MFE for the whole session. Putting it in
+  every URL (`/orders?mandator=001`, `/customers?mandator=001`) would
+  duplicate the same parameter across the whole URL space.
+- It's a *session preference*, not a per-page argument. URLs are best
+  for things you'd bookmark or share; you don't bookmark "Acme's
+  orders for Switzerland" — you bookmark "Acme's orders" and the
+  mandator follows from your session.
+- `localStorage` survives reloads so users don't re-pick on refresh.
+
+The shell **gates MFE rendering** on a mandator being selected: until
+the user picks one from the header dropdown, every MFE route renders
+a `"Pick a mandator from the header"` prompt instead of mounting the
+MFE. This lets `MfeProps.selectedMandator` be typed as non-null —
+MFEs never write null-handling code for it.
+
+### 4.9 Each MFE owns its own backend clients
+
+When `mfe-orders` needs a customer's name to display alongside an
+order, it does NOT import from `mfe-customers`. It has its own
+`src/services/customers.ts` — a separate client to the same
+customer-service backend.
+
+This deliberate duplication is the price of independence:
+
+- The customers team can deploy without warning the orders team.
+- Each team can evolve its own client (caching, retries, telemetry)
+  independently.
+- Each team's TypeScript types reflect just the fields it actually
+  consumes; nothing forces orders to keep types in sync with the
+  full customers schema.
+
+The *contract* is the backend's HTTP API, not the other MFE's source
+code. As long as the backend stays compatible, the clients on each
+side are free to differ.
 
 ## 5. Logical view
 
@@ -191,10 +245,16 @@ export type ShellUser = {
     permissions: string[]
 }
 
+export type Mandator = {
+    id: string
+    name: string
+}
+
 export type MfeProps = {
     user: ShellUser
-    basePath: string        // route prefix the shell mounted this MFE under
+    basePath: string            // route prefix the shell mounted this MFE under
     navigate: (to: string) => void
+    selectedMandator: Mandator  // guaranteed non-null at the point an MFE renders
 }
 ```
 
@@ -209,14 +269,16 @@ shell/src/
 ├── App.tsx                   layout + route table from the manifest
 ├── mfe.config.ts             types (MfeEntry, MfeManifest)
 ├── mfe-loaders.ts            registerMfeLazy / getLazyMfe / retryMfe
+├── mandators.ts              the list of available mandators
 ├── permissions.ts            hasPermission helper
 ├── context/
-│   ├── AppContext.tsx        AppProvider (user, eventually more)
+│   ├── AppContext.tsx        AppProvider (user, selectedMandator with localStorage persistence)
 │   └── useAppContext.ts      context + hook
 └── components/
-    ├── Header.tsx            top bar
+    ├── Header.tsx            top bar (hosts MandatorPicker)
+    ├── MandatorPicker.tsx    dropdown that reads + writes the selectedMandator context
     ├── Nav.tsx               left sidebar (filtered by permission)
-    ├── MfeHost.tsx           lazy-render wrapper for one MFE, owns retry state
+    ├── MfeHost.tsx           lazy-render wrapper for one MFE — also gates on selectedMandator
     ├── ErrorBoundary.tsx     "MFE temporarily unavailable" + Retry
     └── RequirePermission.tsx 403 guard for routes
 ```
@@ -227,13 +289,18 @@ shell/src/
 mfe-<name>/src/
 ├── <Name>App.tsx     real component, accepts MfeProps — the shared UI
 ├── bootstrap.tsx     export { default } from './<Name>App'  — federation surface
-└── main.tsx          standalone-dev entry: mock MfeProps + BrowserRouter
+├── Standalone.tsx    standalone-dev wrapper: builds mock MfeProps, renders <NameApp>
+├── main.tsx          standalone-dev bootstrap: createRoot + <BrowserRouter><Standalone />
+└── services/         backend clients owned by this MFE
+    ├── orders.ts     (mfe-orders only) order-service client
+    └── customers.ts  (mfe-orders + mfe-customers each have their own copy)
 ```
 
 `bootstrap.tsx` is intentionally trivial: a one-line re-export. Keeps
-the federation surface impossible to mis-build. `main.tsx` is for
-standalone development only — in production it's never hit; only
-`remoteEntry.js` → exposed `bootstrap.tsx` → real component is loaded.
+the federation surface impossible to mis-build. `main.tsx` is the
+standalone-dev entry; `Standalone.tsx` separates the mock-MfeProps
+component from the bootstrap side-effect so `react-refresh` is happy
+(files export only components OR only non-components, never mixed).
 
 ## 6. Runtime view
 
@@ -246,23 +313,51 @@ standalone development only — in production it's never hit; only
    c. `registerMfeLazy(module)` for each, pre-creating one
       `React.lazy` per MFE so render becomes a pure cache lookup.
    d. `createRoot(...).render(<App manifest={manifest} />)`.
-3. `App.tsx` renders header, nav, and the route table.
-4. On the initial URL match, `MfeHost` mounts. It looks up its lazy,
-   wraps in `ErrorBoundary` + `Suspense`, renders the lazy with
-   `MfeProps`.
+3. `App.tsx` renders header (with `MandatorPicker`), nav, and the
+   route table.
+4. On the initial URL match, `MfeHost` mounts. Before lazy loading,
+   it **gates on `selectedMandator`** — if the user hasn't picked one,
+   it renders the "Pick a mandator from the header" prompt instead.
+   Otherwise it wraps the lazy in `ErrorBoundary` + `Suspense`, renders
+   the lazy with `MfeProps` (including `selectedMandator`).
 5. The lazy calls `loadRemote('<key>/<expose>')`. The federation runtime
    fetches the remote's `remoteEntry.js`, initializes shared deps,
    resolves the exposed module, returns the default component.
-6. React renders the MFE component. Done.
+6. React renders the MFE component. The MFE's `useEffect` fires its
+   own service calls (e.g. `fetchCustomers({ mandator })`) and renders
+   loading → loaded states.
 
-### 6.2 Navigation
+### 6.2 Navigation within the shell
 
 User clicks a nav link. React Router updates the URL. The route table
 matches, `MfeHost` for the new MFE mounts (the previous one unmounts).
 Same flow as above — the lazy is already in cache, the remote is
 already loaded, so the swap is fast.
 
-### 6.3 MFE failure
+### 6.3 Mandator change
+
+User picks a different mandator in the header. The picker calls
+`setSelectedMandator(next)`, which updates context and writes
+`localStorage`. Every subscribed component re-renders. Within each
+mounted MFE, the prop change triggers the MFE's own data refetch via
+its `useEffect([..., selectedMandator.id])` — see e.g.
+`mfe-orders/src/OrdersApp.tsx`. State for the previous mandator is
+reset *during render* (the React-recommended "adjust state when prop
+changes" pattern) rather than in an effect, so there is no flash of
+stale data.
+
+### 6.4 Cross-MFE navigation
+
+When a customer is selected in `mfe-customers`, that MFE calls
+`navigate(\`/orders?customerId=<id>\`)`. The shell's router takes it
+from there — unmounts customers, mounts orders. `mfe-orders` reads
+`?customerId` via `useSearchParams` and filters its list, additionally
+respecting `selectedMandator`. Neither MFE imports anything from the
+other; URLs (specifically: query parameters with stable IDs) are the
+contract. Anyone with a link to `/orders?customerId=c-100` can land
+there directly, with no required entry through `mfe-customers`.
+
+### 6.5 MFE failure
 
 1. `loadRemote` rejects (network error, 404, parse error).
 2. `React.lazy`'s loader rejects.
@@ -301,6 +396,7 @@ an "unavailable" card for any MFE that isn't running.
 | MFE bundles | Independent static hosting per MFE | CORS must allow shell's origin; cache `remoteEntry.js` short or use content-hashed URLs |
 | Manifest | Either a static JSON per environment, or a backend endpoint | Cache for seconds, not minutes — users will be surprised if MFEs don't appear right after a deploy |
 | `mfe-contract` | Published to a private/public npm registry | Semver carefully; breaking changes block every MFE |
+| Backend services (customer, order, ...) | Independent — each owned by the relevant team | Stable HTTP contracts so MFE service clients keep working |
 
 Adding/removing an MFE in production:
 
@@ -323,7 +419,26 @@ This intentionally avoids RBAC complexity — no roles-to-permissions
 mapping in the shell. Whatever produces the `ShellUser` (probably an
 auth service or backend) decides what permissions a user has.
 
-### 8.2 Error handling
+### 8.2 Mandator model
+
+The mandator is selected once per session via the header picker, lives
+in the shell's context, is persisted to `localStorage`, and is passed
+to every MFE as `MfeProps.selectedMandator`. MFEs use it to scope
+their backend calls (`fetchCustomers({ mandator })`,
+`fetchOrders({ mandator })`).
+
+Orders carry a **denormalized** `mandator` field at write-time — a
+deliberate choice so historical orders keep the mandator they were
+placed in even if the customer's current mandator later changes.
+Customers store their *current* mandator and use it for filtering at
+read-time.
+
+Same enforcement shape as permissions: the shell gates rendering
+(`MfeHost` refuses to mount an MFE until a mandator is picked), and
+MFEs filter their data by the value the shell hands them. No MFE has
+to handle a null mandator.
+
+### 8.3 Error handling
 
 | Failure mode | Where caught | UX |
 |---|---|---|
@@ -331,25 +446,28 @@ auth service or backend) decides what permissions a user has.
 | MFE renders a throw | same | same |
 | Unknown route | React Router | Falls through (currently no 404 page; future work) |
 | Forbidden route | `RequirePermission` | Inline 403 |
+| No mandator selected | `MfeHost` (pre-render gate) | Inline "Pick a mandator" prompt |
 | Manifest fetch fails | `main.tsx` throws → app doesn't render | Blank page. Future work: render a fallback shell with an error banner. |
+| Per-MFE service fetch fails | the MFE's own UI | Each MFE decides (today the stubs never fail; in prod the MFE would render its own error state) |
 
-### 8.3 Versioning
+### 8.4 Versioning
 
 | Surface | Mechanism | Failure if violated |
 |---|---|---|
 | `MfeProps` shape | `mfe-contract` package, semver | Type errors in consumer; or, worse, silent runtime mismatch |
 | Shared React | `singleton: true` in federation | Hook-mismatch errors, broken element types |
 | Manifest schema | Implicit JSON shape | Shell crashes at fetch time or renders nothing |
+| Backend API shape | Each MFE's own service client | Per-MFE error states; cross-team coordination needed for breaking backend changes |
 
 Roll-out order for a `mfe-contract` major bump: every MFE first, then
 the shell.
 
-### 8.4 Testing
+### 8.5 Testing
 
 End-to-end smoke tests in `shell/tests/smoke.spec.ts` cover the full
-pipeline (federation + routing + permissions + retry). They run via
-Playwright with a `webServer` config that starts (or reuses) all four
-apps. See `shell/README.md` → "Tests".
+pipeline (federation + routing + permissions + mandator gating +
+retry). They run via Playwright with a `webServer` config that starts
+(or reuses) all four apps. Current coverage: 7 tests.
 
 Per-MFE unit tests are out of scope for this document and live in each
 MFE's own repo.
@@ -372,13 +490,15 @@ MFE's own repo.
 |---|---|---|
 | `mfe-contract` distribution | `file:../mfe-contract` (local path) | Real npm registry, semver-versioned |
 | Manifest backend | Static file in shell/public for dev; placeholder URL for prod | Real backend (per-user, A/B, feature flags) |
+| Per-MFE service clients | In-memory stubs returning hardcoded data | Real `fetch()` against the actual backend services |
 | Auth | Hardcoded mock user | Real auth integration producing `ShellUser` |
-| MFE cross-talk | None — props are one-way | Considered, deferred. If two MFEs need to share live state, route it through the shell rather than letting MFEs reach each other directly |
+| Mandator source | Hardcoded list in `shell/src/mandators.ts` | A mandators service that filters by the user's region/role |
+| MFE cross-talk | URL-based (search params for customer→orders flow) | This is the right pattern; only revisit if a future requirement genuinely doesn't fit a URL |
 | MFE version pinning | All MFEs use the same React 19 | Multi-version handling, gradual rollout |
 | Manifest validation | None — assumes well-formed JSON | Zod or similar at fetch time |
 | 404 handling | Falls through | Catch-all route + 404 component |
 | Manifest fetch failure | Blank page | Fallback shell with banner + retry |
-| Cross-repo orchestration | Manual (`npm run dev` in each) | CI clones all repos for tests; production has independent pipelines |
+| Cross-repo orchestration | Manual (`npm run dev` in each); CI clones all repos for tests | Per-repo CI pipelines |
 
 None of these are blockers for the PoC. They are real concerns for a
 production deployment and are tracked here so the next iteration knows
