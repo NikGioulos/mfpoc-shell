@@ -102,6 +102,30 @@ request time — no shell rebuild required.
 For permission-gating, add `requiredPermission` to the manifest entry.
 For prod, edit whatever endpoint your `VITE_MFE_MANIFEST_URL` points to.
 
+## Tests
+
+End-to-end smoke tests with Playwright live in `tests/`. They exercise the
+real federation + routing + permission + retry pipeline against a running
+shell and all three MFEs.
+
+```bash
+npm test            # headless run
+npm run test:ui     # interactive Playwright UI
+```
+
+`playwright.config.ts` uses `webServer` to start all four apps as needed:
+
+- If you already have `npm run dev` running in each repo, the tests reuse
+  those processes (fast — no cold-start).
+- Otherwise Playwright cold-starts them via `npm run dev --prefix ../mfe-*`.
+  Cross-repo paths assume the standard sibling layout. In CI, clone all
+  four repos into the same parent directory before running tests.
+
+The offline-MFE test deliberately blocks `http://localhost:5001/**` via
+`page.route`, so an `[MFE error] customers/CustomersApp: Failed to fetch`
+log line in the output is expected — it's the test confirming the
+ErrorBoundary did its job.
+
 ## Environment
 
 | Variable | Where | What |
@@ -128,4 +152,8 @@ src/
 └── context/
     ├── AppContext.tsx             AppProvider (user, eventually more)
     └── useAppContext.ts           context + hook (kept separate so AppContext.tsx exports only the component)
+
+playwright.config.ts               webServer for all 4 apps, reuses local processes
+tests/
+└── smoke.spec.ts                  end-to-end smoke tests (federation, routing, permissions, retry)
 ```
