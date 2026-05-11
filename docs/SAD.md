@@ -282,9 +282,11 @@ Anti-patterns to refuse:
 - A shared global store imported by both shell and MFEs (Redux,
   Zustand, etc. as a cross-app singleton). Destroys the contract;
   every team sees and can write to every other team's slice.
-- An event bus that MFEs publish to. Looks decoupled, but each
-  published event becomes an implicit cross-team contract — without
-  the type-safety or the deliberateness of `MfeProps`.
+- An event bus where MFEs subscribe to *other MFEs'* events. Looks
+  decoupled, but each cross-MFE event becomes an implicit cross-team
+  contract — without the type-safety or the deliberateness of
+  `MfeProps`. A bus where consumers are shell-side is fine — see the
+  next list.
 
 Right escape hatches when a `MfeProps` callback doesn't fit:
 
@@ -295,6 +297,48 @@ Right escape hatches when a `MfeProps` callback doesn't fit:
 - **Backend round-trip.** If an MFE writes to a backend that other
   MFEs read on their next call, that's a proper cross-team boundary
   at the API layer; no shell-state coordination needed.
+- **Shell-mediated event bus** for fire-and-forget broadcasts that
+  fit none of the above. Producers (MFEs) emit to a shell-owned bus;
+  consumers are shell-side (the shell itself, or shell-wired sinks
+  like an audit backend, a metrics service, or a "recent activity"
+  widget). Crucially, **MFEs never subscribe to other MFEs' events**
+  — that's the line where the bus reverts to the anti-pattern above.
+
+  Canonical use case: telemetry / audit events. Properties that make
+  it bus-shaped — N producers, N shell-side consumers, producers
+  don't know consumers, event types grow over time, adding a consumer
+  shouldn't touch any MFE.
+
+  ```ts
+  // mfe-contract — what MFEs see
+  export type AuditApi = {
+      emit: (event: { type: string; payload?: Record<string, unknown> }) => void
+  }
+
+  export type MfeProps = {
+      // …
+      audit: AuditApi
+  }
+  ```
+
+  MFEs construct `{ type, payload? }`. The shell stamps `ts` and
+  forwards the full envelope to its subscribers — but that envelope
+  shape is shell-internal, not in `mfe-contract`. The contract is
+  intentionally minimal: each `type` string is owned by the MFE that
+  emits it (versioning convention recommended: `customer.viewed.v1`).
+  The shell's `audit.emit` is the single seam: adding a new consumer
+  is a shell-only change; adding a new event type is a one-MFE change.
+
+  This preserves the §4.10 invariants — there is still exactly one
+  writer of *shell state* (the shell, if/when it reacts to events
+  by updating context); MFEs only emit; nothing inside another MFE
+  is affected by what any MFE emits.
+
+  Other bus-shaped use cases worth knowing: shell-to-MFE session
+  broadcasts ("session expiring in 60s", "auth refreshed", "feature
+  flag changed mid-session") and real-time backend pushes relayed
+  through the shell (the shell owns the websocket; MFEs subscribe to
+  domain events).
 
 ## 5. Logical view
 

@@ -4,6 +4,7 @@ import { registerRemotes } from '@module-federation/runtime'
 import './index.css'
 import App from './App.tsx'
 import { registerMfeLazy } from './mfe-loaders'
+import { subscribe as subscribeAudit } from './audit'
 import type { MfeManifest } from './mfe.config'
 
 /*
@@ -36,6 +37,17 @@ registerRemotes(
 
 // Pre-create one React.lazy per MFE so MfeHost's render is a pure cache lookup.
 manifest.mfes.forEach(m => registerMfeLazy(m.module))
+
+// Audit-bus consumer for development. Production would also wire up a real
+// audit / metrics backend by adding more subscribers — adding a consumer is
+// shell-only; no MFE change is needed.
+subscribeAudit(event => {
+    // Dev: console consumer.
+    // eslint-disable-next-line no-console
+    console.log('[audit]', event.type, event.payload ?? {}, new Date(event.ts).toISOString())
+    // Prod: wire up the real audit backend, metrics service, etc.
+    // fetch('/api/audit', { method: 'POST', body: JSON.stringify(event) })
+})
 
 createRoot(document.getElementById('root')!).render(
     <StrictMode>

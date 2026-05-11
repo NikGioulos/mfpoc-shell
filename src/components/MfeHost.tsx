@@ -2,9 +2,14 @@ import { Suspense, useCallback, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAppContext } from '../context/useAppContext'
 import { getLazyMfe, retryMfe } from '../mfe-loaders'
+import { emit as auditEmit } from '../audit'
 import ErrorBoundary from './ErrorBoundary'
 import type { MfeEntry } from '../mfe.config'
-import type { MfeProps } from 'mfe-contract'
+import type { AuditApi, MfeProps } from 'mfe-contract'
+
+// Module-scope so the identity is stable across renders — no useless lazy
+// re-creates inside MFEs from a fresh callback every time MfeHost renders.
+const audit: AuditApi = { emit: auditEmit }
 
 type Props = {
     mfe: MfeEntry
@@ -38,6 +43,7 @@ export default function MfeHost({ mfe }: Props) {
         basePath: mfe.path,
         navigate,
         selectedMandator,
+        audit,
     }
 
     return (
