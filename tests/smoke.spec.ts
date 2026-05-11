@@ -8,6 +8,18 @@ import { test, expect } from '@playwright/test'
  * so billing is hidden in the nav and 403'd on direct access.
  */
 
+// Pre-set a mandator in localStorage before each test so MfeHost doesn't
+// block on the "pick a mandator" gate. The mandator gating test overrides
+// this by clearing localStorage itself.
+test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => {
+        window.localStorage.setItem(
+            'selectedMandator',
+            JSON.stringify({ id: '001', name: 'Switzerland' }),
+        )
+    })
+})
+
 test.describe('shell + nav', () => {
     test('header and nav are visible on root', async ({ page }) => {
         await page.goto('/')
@@ -48,6 +60,23 @@ test.describe('permission gating', () => {
         await expect(page.getByText('billing.read')).toBeVisible()
         // Header still visible — the boundary is the route element, not the whole tree
         await expect(page.getByRole('heading', { name: 'My Shell' })).toBeVisible()
+    })
+})
+
+test.describe('mandator gating', () => {
+    test('MFE shows "pick a mandator" prompt when none is selected', async ({ page }) => {
+        // Override the beforeEach: clear any persisted selection
+        await page.addInitScript(() => {
+            window.localStorage.removeItem('selectedMandator')
+        })
+
+        await page.goto('/customers')
+
+        await expect(page.getByText(/Pick a mandator/i)).toBeVisible()
+        // Shell chrome still visible
+        await expect(page.getByRole('heading', { name: 'My Shell' })).toBeVisible()
+        // The MFE itself didn't render — no "Customers Module" heading
+        await expect(page.getByRole('heading', { name: 'Customers Module' })).toHaveCount(0)
     })
 })
 

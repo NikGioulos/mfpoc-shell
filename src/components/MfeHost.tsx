@@ -11,7 +11,7 @@ type Props = {
 }
 
 export default function MfeHost({ mfe }: Props) {
-    const { user } = useAppContext()
+    const { user, selectedMandator } = useAppContext()
     const navigate = useNavigate()
     const [attempt, setAttempt] = useState(0)
 
@@ -20,8 +20,25 @@ export default function MfeHost({ mfe }: Props) {
         setAttempt(n => n + 1)
     }, [mfe])
 
+    // Gate: the shell guarantees a non-null selectedMandator in MfeProps, so
+    // we refuse to render the MFE until the user has picked one. All hooks
+    // above this point are called unconditionally — the early return is safe.
+    if (!selectedMandator) {
+        return (
+            <div style={{ padding: 20, color: 'var(--text)' }}>
+                <h3 style={{ marginTop: 0, color: 'var(--text-h)' }}>{mfe.label}</h3>
+                <p>Pick a mandator from the header to use this section.</p>
+            </div>
+        )
+    }
+
     const Lazy = getLazyMfe(mfe.module)
-    const props: MfeProps = { user, basePath: mfe.path, navigate }
+    const props: MfeProps = {
+        user,
+        basePath: mfe.path,
+        navigate,
+        selectedMandator,
+    }
 
     return (
         <ErrorBoundary
