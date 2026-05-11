@@ -233,6 +233,69 @@ The *contract* is the backend's HTTP API, not the other MFE's source
 code. As long as the backend stays compatible, the clients on each
 side are free to differ.
 
+### 4.10 Shell-owned session state has a single writer
+
+The shell is the only writer of session-wide state (logged-in user,
+selected mandator, anything else in `AppContext`). MFEs read what they
+need from `MfeProps`. When an MFE genuinely needs to *trigger* a write
+to shell state, the shell exposes a narrow callback in `MfeProps` —
+never a context object, never a shared store, never an event bus.
+
+Why:
+
+- **The contract stays small.** A new MFE only needs to learn its
+  `MfeProps`, not the shell's internal state shape. Renaming or
+  restructuring `AppContext` doesn't ripple into every MFE.
+- **Cross-cutting write logic lives in one place.** Persistence to
+  `localStorage`, audit logging, validation, prompting the user
+  before a destructive change — the shell does this once for every
+  write, not each MFE.
+- **Breaking changes are explicit.** Adding a new shell-state mutation
+  surface = adding a `MfeProps` field = `mfe-contract` semver bump.
+  That friction is the point: every platform-wide write surface should
+  be a deliberate decision, not something an MFE adds quietly.
+
+The shape when an MFE needs to change shell state:
+
+```ts
+// mfe-contract
+export type MfeProps = {
+    user: ShellUser
+    selectedMandator: Mandator
+    basePath: string
+    navigate: (to: string) => void
+
+    // Example callback — only if a real use case justifies it.
+    // The shell decides what "update user" means: validate, persist,
+    // refetch downstream, propagate to context.
+    updateUser?: (patch: Partial<ShellUser>) => void
+}
+```
+
+The MFE calls `updateUser({ ... })`; the shell owns the implementation.
+
+Anti-patterns to refuse:
+
+- MFEs importing `useAppContext` (or any shell hook) directly via
+  federation. Couples the MFE to shell internals; any shell-side
+  refactor breaks every MFE.
+- A shared global store imported by both shell and MFEs (Redux,
+  Zustand, etc. as a cross-app singleton). Destroys the contract;
+  every team sees and can write to every other team's slice.
+- An event bus that MFEs publish to. Looks decoupled, but each
+  published event becomes an implicit cross-team contract — without
+  the type-safety or the deliberateness of `MfeProps`.
+
+Right escape hatches when a `MfeProps` callback doesn't fit:
+
+- **URL navigation** (already widely used). For state that's per-page
+  rather than session-wide, the URL is the right place — bookmarkable,
+  shareable, browser back/forward works. See 6.4 (cross-MFE
+  navigation).
+- **Backend round-trip.** If an MFE writes to a backend that other
+  MFEs read on their next call, that's a proper cross-team boundary
+  at the API layer; no shell-state coordination needed.
+
 ## 5. Logical view
 
 ### 5.1 The contract
